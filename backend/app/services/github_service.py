@@ -370,8 +370,24 @@ class GitHubService:
             if not isinstance(default_branch, str) or not default_branch:
                 raise RuntimeError("GitHub repository metadata did not include a default branch.")
 
+            commit_url = f"{base_url}/commits/{quote(default_branch, safe='')}"
+            commit_response = await get(commit_url)
+            if commit_response.status_code in (401, 403, 404):
+                raise PermissionError(
+                    f"GitHub denied access to the default branch of '{repo_full_name}'."
+                )
+            if commit_response.status_code != 200:
+                raise RuntimeError(
+                    f"GitHub repository commit lookup failed "
+                    f"(HTTP {commit_response.status_code})."
+                )
+
+            commit_sha = commit_response.json().get("sha")
+            if not commit_sha:
+                raise RuntimeError("GitHub default branch commit did not include a SHA.")
+
             tree_url = (
-                f"{base_url}/git/trees/{quote(default_branch, safe='')}"
+                f"{base_url}/git/trees/{quote(str(commit_sha), safe='')}"
                 "?recursive=1"
             )
             tree_response = await get(tree_url)
@@ -391,7 +407,7 @@ class GitHubService:
                 )
             tree_sha = tree_data.get("sha")
             if not tree_sha:
-                raise RuntimeError("GitHub repository tree did not include a commit SHA.")
+                raise RuntimeError("GitHub repository tree did not include a SHA.")
 
             tree = tree_data.get("tree", [])
             repository_paths = [
@@ -430,7 +446,7 @@ class GitHubService:
 
             source_paths.sort(key=path_priority)
             collected: Dict[str, str] = {}
-            content_ref = quote(str(tree_sha), safe="")
+            content_ref = quote(str(commit_sha), safe="")
             for path in source_paths[: self.MAX_GROUNDING_FILES]:
                 encoded_path = quote(path, safe="/")
                 content_url = (

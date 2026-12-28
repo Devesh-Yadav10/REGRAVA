@@ -260,7 +260,7 @@ def _mock_github_http(monkeypatch, handler):
 
 def _tree_response():
     return {
-        "sha": "tree-commit-123",
+        "sha": "tree-sha-456",
         "truncated": False,
         "tree": [
             {"path": "src/backend/routes/widgets.py", "type": "blob", "size": 200},
@@ -278,11 +278,14 @@ def _tree_response():
 def _issue_source_handler(request):
     if request.url.path == "/repos/acme/widgets":
         return httpx.Response(200, json={"default_branch": "release/2026"})
+    if "/commits/" in request.url.path:
+        return httpx.Response(200, json={"sha": "commit-sha-123"})
     if "/git/trees/" in request.url.path:
         assert request.url.params.get("recursive") == "1"
+        assert request.url.path.endswith("/commit-sha-123")
         return httpx.Response(200, json=_tree_response())
     if "/contents/" in request.url.path:
-        assert request.url.params.get("ref") == "tree-commit-123"
+        assert request.url.params.get("ref") == "commit-sha-123"
         if request.url.path.endswith("widgets.py"):
             return httpx.Response(
                 200,
@@ -328,7 +331,9 @@ async def test_live_repository_tree_grounds_implemented_route(monkeypatch):
 
     assert triage["classification"] == "ALREADY_IMPLEMENTED"
     assert triage["evidence"][0]["file_path"] == "src/backend/routes/widgets.py"
-    assert any("/git/trees/release%2F2026?recursive=1" in str(req.url) for req in requests)
+    assert any("/commits/release%2F2026" in str(req.url) for req in requests)
+    assert any("/git/trees/commit-sha-123?recursive=1" in str(req.url) for req in requests)
+    assert not any("/contents/" in str(req.url) and "tree-sha-456" in str(req.url) for req in requests)
     assert any("/contents/src/frontend/widgets.ts" in str(req.url) for req in requests)
     assert any("/contents/src/frontend/widgets.js" in str(req.url) for req in requests)
     assert any("/contents/src/frontend/widgets.jsx" in str(req.url) for req in requests)
@@ -409,6 +414,8 @@ async def test_webhook_issue_triage_uses_installation_credentials(monkeypatch):
             )
         if url.endswith("/repos/acme/widgets") and method == "GET":
             return httpx.Response(200, json={"default_branch": "main"})
+        if "/commits/" in url and method == "GET":
+            return httpx.Response(200, json={"sha": "commit-sha-123"})
         if "/git/trees/" in url and method == "GET":
             return httpx.Response(200, json=_tree_response())
         if "/contents/" in url and method == "GET":
@@ -443,7 +450,8 @@ async def test_webhook_issue_triage_uses_installation_credentials(monkeypatch):
     assert result["result"]["classification"] == "ALREADY_IMPLEMENTED"
     assert calls
     assert all(call[0] == "42" for call in calls)
-    assert any("/git/trees/main?recursive=1" in call[2] for call in calls)
+    assert any("/commits/main" in call[2] for call in calls)
+    assert any("/git/trees/commit-sha-123?recursive=1" in call[2] for call in calls)
     assert any("/contents/src/backend/routes/widgets.py" in call[2] for call in calls)
 
 
@@ -478,6 +486,8 @@ async def test_live_grounding_respects_source_file_count_and_size_limits(monkeyp
     def handler(request):
         if request.url.path == "/repos/acme/widgets":
             return httpx.Response(200, json={"default_branch": "main"})
+        if "/commits/" in request.url.path:
+            return httpx.Response(200, json={"sha": "commit-sha-123"})
         if "/git/trees/" in request.url.path:
             tree = [
                 {"path": f"src/file-{index:02}.py", "type": "blob", "size": 20}
@@ -486,7 +496,7 @@ async def test_live_grounding_respects_source_file_count_and_size_limits(monkeyp
             tree.append({"path": "src/oversized.py", "type": "blob", "size": github_service.MAX_GROUNDING_FILE_BYTES + 1})
             return httpx.Response(
                 200,
-                json={"sha": "tree-commit-123", "truncated": False, "tree": tree},
+                json={"sha": "tree-sha-456", "truncated": False, "tree": tree},
             )
         if "/contents/" in request.url.path:
             content_requests.append(request.url.path)
